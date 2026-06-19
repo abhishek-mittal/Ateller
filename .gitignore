@@ -1,0 +1,21 @@
+# Go
+/bin/
+*.exe
+*.test
+*.out
+
+# Node / web
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Env
+.env
+.env.local
+
+# OS
+.DS_Store
+
+# Editors
+.idea/
+*.swp

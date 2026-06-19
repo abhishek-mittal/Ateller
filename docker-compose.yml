@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: atelier
+      POSTGRES_PASSWORD: atelier
+      POSTGRES_DB: atelier
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atelier"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  space-api:
+    build:
+      context: .
+      dockerfile: cmd/space-api/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      PORT: "8001"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://atelier:atelier@postgres:5432/atelier
+      VALKEY_URL: redis://valkey:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  asset-service:
+    build:
+      context: .
+      dockerfile: cmd/asset-service/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8002:8002"
+    environment:
+      PORT: "8002"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://atelier:atelier@postgres:5432/atelier
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  event-ingress:
+    build:
+      context: .
+      dockerfile: cmd/event-ingress/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8003:8003"
+    environment:
+      PORT: "8003"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://atelier:atelier@postgres:5432/atelier
+      VALKEY_URL: redis://valkey:6379
+      WORKER_POOL_SIZE: "10"
+      FLUSH_INTERVAL_SEC: "30"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  brand-api:
+    build:
+      context: .
+      dockerfile: cmd/brand-api/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8004:8004"
+    environment:
+      PORT: "8004"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://atelier:atelier@postgres:5432/atelier
+      VALKEY_URL: redis://valkey:6379
+      JWT_SECRET: dev-secret-change-me
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
