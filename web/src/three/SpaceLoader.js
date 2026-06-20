@@ -91,7 +91,12 @@ export class SpaceLoader {
    * @param {{fetchImpl?: typeof fetch, productLoader?: import('./ProductLoader.js').ProductLoader}} [deps]
    */
   constructor(deps = {}) {
-    this._fetch = deps.fetchImpl ?? (typeof fetch !== "undefined" ? fetch : null);
+    // Bind to `window`/`globalThis` so the native fetch's receiver isn't
+    // lost when called as `this._fetch(...)` below — calling the bare
+    // function reference with `this` bound to the SpaceLoader instance
+    // throws "TypeError: Illegal invocation" in real browsers.
+    this._fetch =
+      deps.fetchImpl ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : null);
     this._productLoader = deps.productLoader ?? null;
   }
 
