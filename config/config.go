@@ -33,6 +33,10 @@ type Config struct {
 	// JWTSecret is the HS256 signing key used by brand-api.
 	JWTSecret string
 
+	// SessionJWTSecret is the HS256 signing key space-api uses to issue and
+	// verify anonymous customer session tokens.
+	SessionJWTSecret string
+
 	// OTelExporterURL is the OpenTelemetry collector endpoint.
 	OTelExporterURL string
 
@@ -58,6 +62,7 @@ func Load(defaultPort string) *Config {
 		R2AccessKeyID:    getEnv("R2_ACCESS_KEY_ID", ""),
 		R2SecretKey:      getEnv("R2_SECRET_KEY", ""),
 		JWTSecret:        getEnv("JWT_SECRET", ""),
+		SessionJWTSecret: getEnv("SESSION_JWT_SECRET", ""),
 		OTelExporterURL:  getEnv("OTEL_EXPORTER_URL", ""),
 		LogLevel:         getEnv("LOG_LEVEL", "info"),
 		WorkerPoolSize:   getEnvInt("WORKER_POOL_SIZE", 10),

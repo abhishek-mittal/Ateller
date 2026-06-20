@@ -14,6 +14,9 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 
 	"github.com/provnak/atelier/config"
+	"github.com/provnak/atelier/internal/handler"
+	"github.com/provnak/atelier/internal/service"
+	"github.com/provnak/atelier/internal/store"
 )
 
 const serviceName = "space-api"
@@ -34,6 +37,28 @@ func main() {
 		}
 	}()
 
+	ctx := context.Background()
+
+	dbPool, err := store.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to connect to database")
+	}
+	defer dbPool.Close()
+
+	valkeyClient, err := store.NewValkeyClient(ctx, cfg.ValkeyURL)
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to connect to valkey")
+	}
+	defer func() {
+		if err := valkeyClient.Close(); err != nil {
+			log.Error().Err(err).Msg("failed to close valkey client")
+		}
+	}()
+
+	spaceStore := store.NewSpaceStore(dbPool)
+	spaceService := service.NewSpaceService(spaceStore, valkeyClient, cfg.SessionJWTSecret)
+	spaceHandler := handler.NewSpaceHandler(spaceService, log)
+
 	app := fiber.New()
 
 	app.Get("/health", func(c *fiber.Ctx) error {
@@ -45,6 +70,9 @@ func main() {
 			"service": serviceName,
 		})
 	})
+
+	app.Get("/spaces/:spaceId", spaceHandler.GetSpace)
+	app.Post("/spaces/:spaceId/session", spaceHandler.CreateSession)
 
 	log.Info().Str("port", cfg.Port).Msg("starting " + serviceName)
 
