@@ -71,6 +71,10 @@ func main() {
 	authService := service.NewAuthService(authStore, valkeyClient, cfg.JWTSecret)
 	authHandler := handler.NewAuthHandler(authService)
 
+	analyticsStore := store.NewAnalyticsStore(pgPool)
+	analyticsService := service.NewAnalyticsService(analyticsStore)
+	analyticsHandler := handler.NewAnalyticsHandler(analyticsService, log)
+
 	app := fiber.New(fiber.Config{
 		ErrorHandler: errorHandler(log),
 	})
@@ -93,7 +97,11 @@ func main() {
 	app.Post("/auth/logout", brandAuth, authHandler.Logout)
 
 	brand := app.Group("/brand", brandAuth)
-	_ = brand // routes for other brand-api tasks (spaces, analytics) attach here
+
+	brand.Get("/analytics/dwell", analyticsHandler.GetDwell)
+	brand.Get("/analytics/sessions", analyticsHandler.GetSessions)
+	brand.Get("/analytics/cards", analyticsHandler.GetCards)
+	brand.Get("/analytics/zoom", analyticsHandler.GetZoom)
 
 	log.Info().Str("port", cfg.Port).Msg("starting " + serviceName)
 
