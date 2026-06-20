@@ -144,6 +144,102 @@ func (s *AssetStore) GetAssetByID(ctx context.Context, assetID string) (*model.A
 	return asset, nil
 }
 
+// MarkAssetReadyParams are the fields needed to record successful LOD
+// generation for an asset.
+type MarkAssetReadyParams struct {
+	AssetID   string
+	BrandID   string
+	R2KeyLOD0 string
+	R2KeyLOD1 string
+	R2KeyLOD2 string
+}
+
+// MarkAssetReady sets r2_key_lod0/1/2 and status='ready' on an asset row,
+// scoped to brandID at both the application layer (WHERE clause) and the
+// RLS layer (session variable), per the LOD worker pool's "after all three
+// uploads" step in asset-service.md.
+func (s *AssetStore) MarkAssetReady(ctx context.Context, p MarkAssetReadyParams) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := setBrandContext(ctx, tx, p.BrandID); err != nil {
+		return err
+	}
+
+	const query = `
+		UPDATE assets
+		SET r2_key_lod0 = @r2_key_lod0,
+		    r2_key_lod1 = @r2_key_lod1,
+		    r2_key_lod2 = @r2_key_lod2,
+		    status = 'ready',
+		    error_msg = NULL
+		WHERE id = @asset_id AND brand_id = @brand_id
+	`
+
+	tag, err := tx.Exec(ctx, query, pgx.NamedArgs{
+		"asset_id":    p.AssetID,
+		"brand_id":    p.BrandID,
+		"r2_key_lod0": p.R2KeyLOD0,
+		"r2_key_lod1": p.R2KeyLOD1,
+		"r2_key_lod2": p.R2KeyLOD2,
+	})
+	if err != nil {
+		return fmt.Errorf("update asset row to ready: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAssetNotFound
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+
+	return nil
+}
+
+// MarkAssetError sets status='error' and error_msg on an asset row, scoped
+// to brandID at both the application layer (WHERE clause) and the RLS
+// layer (session variable), per the LOD worker pool's failure handling.
+func (s *AssetStore) MarkAssetError(ctx context.Context, brandID, assetID, errMsg string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := setBrandContext(ctx, tx, brandID); err != nil {
+		return err
+	}
+
+	const query = `
+		UPDATE assets
+		SET status = 'error',
+		    error_msg = @error_msg
+		WHERE id = @asset_id AND brand_id = @brand_id
+	`
+
+	tag, err := tx.Exec(ctx, query, pgx.NamedArgs{
+		"asset_id":  assetID,
+		"brand_id":  brandID,
+		"error_msg": errMsg,
+	})
+	if err != nil {
+		return fmt.Errorf("update asset row to error: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAssetNotFound
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+
+	return nil
+}
+
 // scanAsset scans a single assets row into a model.Asset.
 func scanAsset(row pgx.Row) (*model.Asset, error) {
 	var a model.Asset

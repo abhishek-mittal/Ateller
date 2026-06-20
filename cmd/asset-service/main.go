@@ -92,13 +92,22 @@ func main() {
 
 	assetStore := store.NewAssetStore(pgPool)
 
-	// The LOD job queue is created and owned here, but nothing drains it in
-	// this service yet — T006 adds the worker pool. See
-	// internal/service/lod_queue.go for the full scope explanation.
+	// The LOD job queue is created here and shared between the upload
+	// handler (producer, via AssetService) and the LOD worker pool
+	// (consumer, started below). See internal/service/lod_queue.go for the
+	// queue's own scope notes.
 	lodQueue := service.NewLODQueue(log)
 
 	assetService := service.NewAssetService(assetStore, r2Client, valkeyClient, lodQueue)
 	assetHandler := handler.NewAssetHandler(assetService, log)
+
+	// Start the LOD generation worker pool. It drains the same lodQueue the
+	// upload handler enqueues to, so jobs already sitting in the buffer
+	// (e.g. from before this call, however unlikely) are picked up
+	// immediately. Start returns once goroutines are launched — it never
+	// blocks server startup or the HTTP layer.
+	lodWorkerPool := service.NewLODWorkerPool(lodQueue, assetStore, r2Client, log)
+	lodWorkerPool.Start(cfg.LODWorkerCount)
 
 	app := fiber.New(fiber.Config{
 		BodyLimit:    maxRequestBodyBytes,
