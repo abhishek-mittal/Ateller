@@ -12,8 +12,8 @@ import (
 	"github.com/provnak/atelier/internal/service"
 )
 
-// tracerName identifies this service's spans in OpenTelemetry.
-const tracerName = "brand-api"
+// brandTracerName identifies this service's spans in OpenTelemetry.
+const brandTracerName = "brand-api"
 
 // genericCredentialsError is returned for both "email not found" and "wrong
 // password" so the response never reveals which one occurred.
@@ -44,7 +44,7 @@ type refreshRequest struct {
 // attempts per 15 minutes per IP via Valkey. Returns the same 401 message
 // for an unknown email and a wrong password, to avoid email enumeration.
 func (h *AuthHandler) Login(c *fiber.Ctx) error {
-	ctx, span := otel.Tracer(tracerName).Start(c.Context(), "Login")
+	ctx, span := otel.Tracer(brandTracerName).Start(c.Context(), "Login")
 	defer span.End()
 
 	ip := clientIP(c)
@@ -88,7 +88,7 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 // corresponding Valkey session key still exists (i.e. has not been
 // revoked by logout), and issues a new access token.
 func (h *AuthHandler) Refresh(c *fiber.Ctx) error {
-	ctx, span := otel.Tracer(tracerName).Start(c.Context(), "Refresh")
+	ctx, span := otel.Tracer(brandTracerName).Start(c.Context(), "Refresh")
 	defer span.End()
 
 	log := zerolog.Ctx(ctx)
@@ -122,7 +122,7 @@ func (h *AuthHandler) Refresh(c *fiber.Ctx) error {
 // is compared against the refresh token's own brand_id claim, so one
 // brand's access token can never revoke another brand's session.
 func (h *AuthHandler) Logout(c *fiber.Ctx) error {
-	ctx, span := otel.Tracer(tracerName).Start(c.Context(), "Logout")
+	ctx, span := otel.Tracer(brandTracerName).Start(c.Context(), "Logout")
 	defer span.End()
 
 	brandID, ok := c.Locals("brand_id").(string)
