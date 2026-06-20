@@ -228,8 +228,216 @@ describe("CameraController idle", () => {
   });
 });
 
+describe("CameraController select sets the Detail card layer", () => {
+  it("calls setCardLayer('detail') when select hits a product", () => {
+    const camera = makeCamera();
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+    const lod = new THREE.LOD();
+    lod.addLevel(mesh, 0);
+    lod.userData.productId = "product-42";
+    lod.updateMatrixWorld(true);
+
+    const setSelected = vi.fn();
+    const setCardLayer = vi.fn();
+    const productStore = { getState: () => ({ setSelected, setHovered: vi.fn(), setCardLayer }) };
+
+    const controller = new CameraController(camera, {}, { productStore, raycastTargets: [lod] });
+    controller._onSelect({ normalizedX: 0.5, normalizedY: 0.5 });
+
+    expect(setCardLayer).toHaveBeenCalledWith("detail");
+  });
+
+  it("does not call setCardLayer when select hits empty space", () => {
+    const camera = makeCamera();
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    const setCardLayer = vi.fn();
+    const productStore = { getState: () => ({ setSelected: vi.fn(), setHovered: vi.fn(), setCardLayer }) };
+
+    const controller = new CameraController(camera, {}, { productStore, raycastTargets: [] });
+    controller._onSelect({ normalizedX: 0.5, normalizedY: 0.5 });
+
+    expect(setCardLayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("CameraController deepInspect", () => {
+  it("calls setCardLayer('deep') when a product is currently selected", () => {
+    const camera = makeCamera();
+    const setCardLayer = vi.fn();
+    const productStore = { getState: () => ({ selectedProductId: "product-42", setCardLayer }) };
+
+    const controller = new CameraController(camera, {}, { productStore });
+    controller._onDeepInspect({ normalizedX: 0.5, normalizedY: 0.5 });
+
+    expect(setCardLayer).toHaveBeenCalledWith("deep");
+  });
+
+  it("does nothing when no product is currently selected", () => {
+    const camera = makeCamera();
+    const setCardLayer = vi.fn();
+    const productStore = { getState: () => ({ selectedProductId: null, setCardLayer }) };
+
+    const controller = new CameraController(camera, {}, { productStore });
+    controller._onDeepInspect({ normalizedX: 0.5, normalizedY: 0.5 });
+
+    expect(setCardLayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("CameraController camera-dwell -> Initial card", () => {
+  function makeDwellSetup(overrides = {}) {
+    const camera = makeCamera();
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+    const lod = new THREE.LOD();
+    lod.addLevel(mesh, 0);
+    lod.userData.productId = overrides.productId ?? "product-42";
+    if (overrides.dwellTriggerMs != null) {
+      lod.userData.interaction = { dwellTriggerMs: overrides.dwellTriggerMs };
+    }
+    lod.updateMatrixWorld(true);
+
+    const setHovered = vi.fn();
+    const setSelected = vi.fn();
+    const setCardLayer = vi.fn();
+    const clearSelection = vi.fn();
+    const productStore = {
+      getState: () => ({ setHovered, setSelected, setCardLayer, clearSelection, selectedProductId: null }),
+    };
+
+    let clock = 0;
+    const now = () => clock;
+    const advance = (ms) => {
+      clock += ms;
+    };
+
+    const controller = new CameraController(camera, {}, { productStore, raycastTargets: [lod], now });
+    return { controller, lod, setHovered, setSelected, setCardLayer, clearSelection, advance };
+  }
+
+  it("does nothing before the dwell threshold elapses", () => {
+    const { controller, setCardLayer, advance } = makeDwellSetup();
+
+    controller.update(); // dwell starts (t=0)
+    advance(1000);
+    controller.update(); // still under 1500ms
+
+    expect(setCardLayer).not.toHaveBeenCalled();
+  });
+
+  it("fires setHovered/setSelected/setCardLayer('initial') once the camera has rested on a product for 1500ms", () => {
+    const { controller, setHovered, setSelected, setCardLayer, advance } = makeDwellSetup();
+
+    controller.update(); // dwell starts
+    advance(1500);
+    controller.update(); // threshold reached
+
+    expect(setHovered).toHaveBeenCalledWith("product-42");
+    expect(setSelected).toHaveBeenCalledWith("product-42");
+    expect(setCardLayer).toHaveBeenCalledWith("initial");
+  });
+
+  it("only fires the Initial card once per continuous dwell, not every frame past the threshold", () => {
+    const { controller, setCardLayer, advance } = makeDwellSetup();
+
+    controller.update();
+    advance(1500);
+    controller.update();
+    advance(16);
+    controller.update();
+    advance(16);
+    controller.update();
+
+    expect(setCardLayer).toHaveBeenCalledTimes(1);
+  });
+
+  it("respects a per-product dwellTriggerMs override", () => {
+    const { controller, setCardLayer, advance } = makeDwellSetup({ dwellTriggerMs: 500 });
+
+    controller.update();
+    advance(500);
+    controller.update();
+
+    expect(setCardLayer).toHaveBeenCalledWith("initial");
+  });
+
+  it("clearSelection() fires once the camera moves away from a product it had dwelled on", () => {
+    const camera = makeCamera();
+    camera.position.set(0, 0, 5);
+    camera.updateMatrixWorld();
+
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+    const lod = new THREE.LOD();
+    lod.addLevel(mesh, 0);
+    lod.userData.productId = "product-42";
+    lod.position.set(0, 0, 0);
+    lod.updateMatrixWorld(true);
+
+    const setCardLayer = vi.fn();
+    const clearSelection = vi.fn();
+    const productStore = {
+      getState: () => ({
+        setHovered: vi.fn(),
+        setSelected: vi.fn(),
+        setCardLayer,
+        clearSelection,
+        selectedProductId: null,
+      }),
+    };
+
+    let clock = 0;
+    const controller = new CameraController(camera, {}, {
+      productStore,
+      raycastTargets: [lod],
+      now: () => clock,
+    });
+
+    // Look straight at the product and dwell past the threshold.
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    controller.update();
+    clock += 1500;
+    controller.update();
+    expect(setCardLayer).toHaveBeenCalledWith("initial");
+
+    // Now look far away — the center raycast no longer hits the product.
+    camera.lookAt(100, 100, 100);
+    camera.updateMatrixWorld();
+    controller.update();
+
+    expect(clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call clearSelection when moving away from a product that never reached the dwell threshold", () => {
+    const { controller, clearSelection, advance } = makeDwellSetup();
+
+    controller.update(); // dwell starts, never reaches threshold
+    advance(200);
+    controller._dwellProductId = null; // simulate camera moving off before threshold without a real second raycast
+    controller._updateDwell();
+
+    expect(clearSelection).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when there are no raycast targets (scene still loading)", () => {
+    const camera = makeCamera();
+    const controller = new CameraController(camera, {}, { raycastTargets: [] });
+    expect(() => controller.update()).not.toThrow();
+  });
+});
+
 describe("CameraController connect/dispose", () => {
-  it("subscribes to all four gesture events and unsubscribes on dispose", () => {
+  it("subscribes to all five gesture events and unsubscribes on dispose", () => {
     const camera = makeCamera();
     const unsub = vi.fn();
     const on = vi.fn(() => unsub);
@@ -241,10 +449,11 @@ describe("CameraController connect/dispose", () => {
     expect(on).toHaveBeenCalledWith("pan", expect.any(Function));
     expect(on).toHaveBeenCalledWith("zoom", expect.any(Function));
     expect(on).toHaveBeenCalledWith("select", expect.any(Function));
+    expect(on).toHaveBeenCalledWith("deepInspect", expect.any(Function));
     expect(on).toHaveBeenCalledWith("idle", expect.any(Function));
 
     controller.dispose();
-    expect(unsub).toHaveBeenCalledTimes(4);
+    expect(unsub).toHaveBeenCalledTimes(5);
   });
 });
 

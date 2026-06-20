@@ -1,7 +1,8 @@
-// CameraController — subscribes to the gesture engine's pan/zoom/select/idle
-// intent events and moves the camera TARGET (never the camera position
-// directly — position follows target via a fixed look-at offset so the
-// renderer never has to reconcile two independently-driven transforms).
+// CameraController — subscribes to the gesture engine's pan/zoom/select/
+// deepInspect/idle intent events and moves the camera TARGET (never the
+// camera position directly — position follows target via a fixed look-at
+// offset so the renderer never has to reconcile two independently-driven
+// transforms).
 //
 // Per T009 task spec + __specs__/domains/three-js-renderer.md "Camera
 // controller":
@@ -14,6 +15,25 @@
 //           object, trigger product selection via useProductStore
 //   idle: if a product was hovered, clear hover state
 //
+// Per T011 task spec ("Gesture wiring" — this module owns the raycasting
+// needed to know which product the camera is looking at, so it also owns
+// the product-card state machine):
+//
+//   dwell (camera centred on a product for dwellTriggerMs, default 1500ms,
+//          read from that product's userData.interaction.dwellTriggerMs if
+//          set) -> useProductStore.setCardLayer('initial')
+//   select intent on the dwelled/centred product -> setCardLayer('detail')
+//   deepInspect intent (while a product is selected) -> setCardLayer('deep')
+//   camera moves away from the product (center raycast no longer hits it,
+//          checked every frame in update()) -> clearSelection()
+//
+// Dwell detection is driven by a per-frame raycast from the CENTER of the
+// screen (NDC 0,0 — i.e. where the camera is actually looking), not by
+// gesture events, because "camera dwell" per
+// __specs__/domains/gesture-engine.md ("1500ms camera rest on product") is
+// about sustained camera orientation, independent of whether pan/zoom/select
+// gestures are firing in a given frame.
+//
 // Soft boundary resistance: once the target is within 20% of a bound's max
 // distance from center (i.e. at or beyond 80% of the way to the bound), an
 // easeOut damping factor is applied to the incoming delta so the approach
@@ -23,7 +43,8 @@
 // — both describe the same threshold (80% of the way from center to edge).
 //
 // This module NEVER stores Three.js objects in Zustand — only the resolved
-// productId (a string) is ever passed to useProductStore.
+// productId (a string) and the card layer name (a string) are ever passed
+// to useProductStore.
 //
 // Ease-out only. No spring, no bounce, anywhere in this file.
 
@@ -34,6 +55,16 @@ const DEFAULT_ZOOM_SPEED = 1.0;
 const DEFAULT_FOV_MIN = 30;
 const DEFAULT_FOV_MAX = 90;
 const DEFAULT_FOV = 60;
+
+// Default camera-dwell duration before the Initial card layer appears, per
+// docs/03-experience/SPACE-SCHEMA.md "products[n].interaction.dwellTriggerMs"
+// (default: 1500). A product's own config can override this via
+// userData.interaction.dwellTriggerMs.
+const DEFAULT_DWELL_TRIGGER_MS = 1500;
+
+// Screen-center NDC coordinate the dwell raycaster casts from every frame —
+// this is "where the camera is looking", independent of any gesture.
+const CENTER_NDC = new THREE.Vector2(0, 0);
 
 // Soft-resistance starts once the target is this fraction of the way from
 // center to the bound on a given axis (80% per the domain spec).
@@ -115,6 +146,8 @@ export class CameraController {
     this._productStore = deps.productStore ?? null;
     this._raycastTargets = deps.raycastTargets ?? [];
     this._raycaster = deps.raycaster ?? new THREE.Raycaster();
+    this._dwellRaycaster = deps.dwellRaycaster ?? new THREE.Raycaster();
+    this._now = deps.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
 
     this._panSpeed = navigationConfig.panSpeed ?? DEFAULT_PAN_SPEED;
     this._zoomSpeed = navigationConfig.zoomSpeed ?? DEFAULT_ZOOM_SPEED;
@@ -134,6 +167,14 @@ export class CameraController {
     this._hoveredProductId = null;
     this._unsubscribers = [];
     this._gestureEngine = null;
+
+    // Dwell tracking state (see update()/_updateDwell()): which product the
+    // screen-center raycast is currently resting on, when that rest began,
+    // and whether the Initial card has already fired for this dwell so it
+    // is never re-triggered every frame past the threshold.
+    this._dwellProductId = null;
+    this._dwellStartedAt = null;
+    this._dwellTriggeredProductId = null;
 
     if (camera) {
       camera.fov = navigationConfig.fovDefault ?? DEFAULT_FOV;
@@ -166,6 +207,7 @@ export class CameraController {
     this._unsubscribers.push(gestureEngine.on("pan", (e) => this._onPan(e)));
     this._unsubscribers.push(gestureEngine.on("zoom", (e) => this._onZoom(e)));
     this._unsubscribers.push(gestureEngine.on("select", (e) => this._onSelect(e)));
+    this._unsubscribers.push(gestureEngine.on("deepInspect", (e) => this._onDeepInspect(e)));
     this._unsubscribers.push(gestureEngine.on("idle", () => this._onIdle()));
   }
 
@@ -213,6 +255,23 @@ export class CameraController {
 
     this._hoveredProductId = productId;
     this._productStore?.getState?.().setSelected?.(productId);
+    // Per T011 task spec: "select intent on that product -> Detail card".
+    this._productStore?.getState?.().setCardLayer?.("detail");
+  }
+
+  /**
+   * `deepInspect` intent (pinch-hold gesture, or mouse-hold fallback) ->
+   * Deep card layer, per T011 task spec. Only meaningful while a product is
+   * already selected (deepInspect always fires on the currently
+   * selected/inspected product — there is no separate raycast here because
+   * the gesture engine's hold timer already requires sustained confidence on
+   * the same target before emitting this intent at all).
+   */
+  _onDeepInspect() {
+    const selectedProductId = this._productStore?.getState?.().selectedProductId;
+    if (selectedProductId == null) return;
+
+    this._productStore?.getState?.().setCardLayer?.("deep");
   }
 
   _onIdle() {
@@ -233,11 +292,11 @@ export class CameraController {
   }
 
   /**
-   * Call once per animation frame. Currently a hook point for future
-   * per-frame camera easing (e.g. position lerp toward target) — pan/zoom
-   * are already applied immediately on intent events since the gesture
-   * engine itself owns smoothing (per task spec: "smoothing is in gesture
-   * engine — renderer just follows").
+   * Call once per animation frame. Applies the gesture-driven look-at
+   * (pan/zoom are already applied immediately on intent events since the
+   * gesture engine itself owns smoothing — per task spec: "smoothing is in
+   * gesture engine — renderer just follows") and drives the per-frame
+   * camera-dwell detection that triggers/clears the product card.
    */
   update() {
     if (!this._camera) return;
@@ -245,6 +304,67 @@ export class CameraController {
     // no spring/bounce, just a direct look-at so position is always
     // consistent with the gesture-driven target.
     this._camera.lookAt(this.target);
+
+    this._updateDwell();
+  }
+
+  /**
+   * Raycasts from the center of the screen (where the camera is looking)
+   * every frame to determine which product, if any, the camera is currently
+   * resting on. Per T011 task spec:
+   *   - dwellTriggerMs (default 1500, overridable per-product via
+   *     userData.interaction.dwellTriggerMs) of continuous rest on the same
+   *     product -> setHovered + setSelected + setCardLayer('initial')
+   *   - camera moving off that product (raycast misses or hits a different
+   *     product) -> clearSelection()
+   *
+   * Does nothing if there are no raycast targets yet (scene still loading).
+   */
+  _updateDwell() {
+    if (!this._camera || this._raycastTargets.length === 0) return;
+
+    const centerProductId = this._raycastCenterProductId();
+    const now = this._now();
+
+    if (centerProductId !== this._dwellProductId) {
+      // Camera moved off the previously-dwelled product (or onto a new one).
+      // Per task spec: "camera moves away from product -> clearSelection()".
+      if (this._dwellProductId != null && this._dwellTriggeredProductId === this._dwellProductId) {
+        this._productStore?.getState?.().clearSelection?.();
+      }
+
+      this._dwellProductId = centerProductId;
+      this._dwellStartedAt = centerProductId != null ? now : null;
+      if (this._dwellTriggeredProductId !== centerProductId) {
+        this._dwellTriggeredProductId = null;
+      }
+      return;
+    }
+
+    if (centerProductId == null) return;
+    if (this._dwellTriggeredProductId === centerProductId) return; // already fired for this rest
+
+    const dwellTriggerMs = this._dwellTriggerMsFor(centerProductId);
+    if (now - this._dwellStartedAt >= dwellTriggerMs) {
+      this._dwellTriggeredProductId = centerProductId;
+      this._productStore?.getState?.().setHovered?.(centerProductId);
+      this._productStore?.getState?.().setSelected?.(centerProductId);
+      this._productStore?.getState?.().setCardLayer?.("initial");
+    }
+  }
+
+  /** Raycasts from NDC (0,0) — dead center of the viewport. */
+  _raycastCenterProductId() {
+    this._dwellRaycaster.setFromCamera(CENTER_NDC, this._camera);
+    const intersects = this._dwellRaycaster.intersectObjects(this._raycastTargets, true);
+    if (intersects.length === 0) return null;
+    return this._findProductId(intersects[0].object);
+  }
+
+  /** Looks up a per-product dwellTriggerMs override, falling back to the default. */
+  _dwellTriggerMsFor(productId) {
+    const lod = this._raycastTargets.find((target) => target?.userData?.productId === productId);
+    return lod?.userData?.interaction?.dwellTriggerMs ?? DEFAULT_DWELL_TRIGGER_MS;
   }
 
   dispose() {

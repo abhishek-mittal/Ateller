@@ -28,8 +28,19 @@
   // `deps.gestureEngine`) and CursorIndicator (to reflect live gesture state)
   // need the same instance. It is passed down as a plain prop, read once by
   // each child in onMount — not Svelte reactivity touching the canvas.
+  //
+  // ProductCard (T011) is mounted here as a sibling of ThreeCanvas, per
+  // __specs__/domains/svelte-ui.md's component tree (it is NOT nested inside
+  // ThreeCanvas). It needs the resolved space config's `products` array and
+  // `meta.currency` for content — captured via ThreeCanvas's `onSpaceLoaded`
+  // callback prop — and `useProductStore` (passed into ThreeCanvas so
+  // SceneManager can wire it into CameraController, and read here directly
+  // to register/unregister the card's DOM element with CardPositioner via
+  // ThreeCanvas's exported trackCard/untrackCard methods, bound through
+  // `threeCanvas`).
   import { onMount, onDestroy } from "svelte";
   import { useSessionStore } from "./stores/sessionStore.js";
+  import { useProductStore } from "./stores/productStore.js";
   import { GestureEngine } from "./gesture/GestureEngine.js";
   import { resolveSpaceId } from "./spaceId.js";
   import { nextPhaseAfterConsent } from "./appPhase.js";
@@ -37,6 +48,7 @@
   import ConsentBanner from "./components/ConsentBanner.svelte";
   import GestureOnboarding from "./components/GestureOnboarding.svelte";
   import CursorIndicator from "./components/CursorIndicator.svelte";
+  import ProductCard from "./components/ProductCard.svelte";
 
   const FIXTURE_BRAND_ID = "11111111-1111-1111-1111-111111111111";
 
@@ -48,10 +60,26 @@
   let phase = "loading";
   let gestureEngine = null;
   let gesturesActive = useSessionStore.getState().gesturesActive;
+  let threeCanvas;
+  let spaceProducts = [];
+  let spaceCurrency = "";
 
   const unsubscribe = useSessionStore.subscribe((state) => {
     gesturesActive = state.gesturesActive;
   });
+
+  function handleSpaceLoaded(config) {
+    spaceProducts = config?.products ?? [];
+    spaceCurrency = config?.meta?.currency ?? "";
+  }
+
+  function handleRegisterCard(productId, el) {
+    threeCanvas?.trackCard(productId, el);
+  }
+
+  function handleUnregisterCard(productId) {
+    threeCanvas?.untrackCard(productId);
+  }
 
   function onboardingAlreadySeen() {
     try {
@@ -119,7 +147,19 @@
   {:else if phase === "onboard"}
     <GestureOnboarding {gestureEngine} on:complete={handleOnboardingComplete} />
   {:else if phase === "active"}
-    <ThreeCanvas {spaceId} {gestureEngine} />
+    <ThreeCanvas
+      bind:this={threeCanvas}
+      {spaceId}
+      {gestureEngine}
+      productStore={useProductStore}
+      onSpaceLoaded={handleSpaceLoaded}
+    />
+    <ProductCard
+      products={spaceProducts}
+      currency={spaceCurrency}
+      registerCardEl={handleRegisterCard}
+      unregisterCardEl={handleUnregisterCard}
+    />
     {#if gesturesActive}
       <CursorIndicator {gestureEngine} />
     {/if}
