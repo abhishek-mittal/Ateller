@@ -36,9 +36,9 @@ const (
 	sessionRateLimitMax = 20
 )
 
-// ErrRateLimited is returned by CreateSession when the caller's IP has
+// ErrSessionRateLimited is returned by CreateSession when the caller's IP has
 // exceeded the session issuance rate limit.
-var ErrRateLimited = errors.New("rate limit exceeded")
+var ErrSessionRateLimited = errors.New("rate limit exceeded")
 
 // productConfigPayload mirrors the shape stored in products.config JSONB:
 // assetId, placement, interaction, and card — everything SPACE-SCHEMA.md
@@ -256,7 +256,7 @@ func buildSpaceConfigResponse(space *model.Space, products []*model.Product) (*m
 // space. It performs an existence check, enforces the per-IP rate limit,
 // signs a JWT, and records the session in Valkey with a 30 minute TTL.
 // Returns store.ErrSpaceNotFound if the space does not exist or is not
-// published, and ErrRateLimited if the caller's IP has exceeded the limit.
+// published, and ErrSessionRateLimited if the caller's IP has exceeded the limit.
 func (s *SpaceService) CreateSession(ctx context.Context, log zerolog.Logger, spaceID, clientIP string) (*model.SessionTokenResponse, error) {
 	space, err := s.store.GetPublishedSpace(ctx, spaceID)
 	if err != nil {
@@ -274,7 +274,7 @@ func (s *SpaceService) CreateSession(ctx context.Context, log zerolog.Logger, sp
 	}
 	if !allowed {
 		log.Debug().Str("client_ip", clientIP).Msg("session rate limit exceeded")
-		return nil, ErrRateLimited
+		return nil, ErrSessionRateLimited
 	}
 
 	sessionID := uuid.NewString()

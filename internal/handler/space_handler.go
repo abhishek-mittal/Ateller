@@ -13,7 +13,7 @@ import (
 	"github.com/provnak/atelier/internal/store"
 )
 
-const tracerName = "space-api"
+const spaceTracerName = "space-api"
 
 // SpaceHandler exposes the HTTP handlers for the space-api service's two
 // core endpoints: resolving a space's full config and issuing anonymous
@@ -32,7 +32,7 @@ func NewSpaceHandler(svc *service.SpaceService, log zerolog.Logger) *SpaceHandle
 // Three.js renderer calls to bootstrap a space — cache-then-DB, returning
 // the fully-resolved config including active products.
 func (h *SpaceHandler) GetSpace(c *fiber.Ctx) error {
-	ctx, span := otel.Tracer(tracerName).Start(c.Context(), "GetSpace")
+	ctx, span := otel.Tracer(spaceTracerName).Start(c.Context(), "GetSpace")
 	defer span.End()
 
 	spaceID := c.Params("spaceId")
@@ -60,7 +60,7 @@ func (h *SpaceHandler) GetSpace(c *fiber.Ctx) error {
 // short-lived anonymous session token used by the renderer to sign
 // event-ingress payloads, subject to a per-IP rate limit.
 func (h *SpaceHandler) CreateSession(c *fiber.Ctx) error {
-	ctx, span := otel.Tracer(tracerName).Start(c.Context(), "CreateSession")
+	ctx, span := otel.Tracer(spaceTracerName).Start(c.Context(), "CreateSession")
 	defer span.End()
 
 	spaceID := c.Params("spaceId")
@@ -79,7 +79,7 @@ func (h *SpaceHandler) CreateSession(c *fiber.Ctx) error {
 		switch {
 		case errors.Is(err, store.ErrSpaceNotFound):
 			return fiber.NewError(fiber.StatusNotFound, "space not found")
-		case errors.Is(err, service.ErrRateLimited):
+		case errors.Is(err, service.ErrSessionRateLimited):
 			return fiber.NewError(fiber.StatusTooManyRequests, "rate limit exceeded")
 		default:
 			log.Error().Err(err).Msg("failed to create session")
