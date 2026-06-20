@@ -87,7 +87,10 @@ export class ProductLoader {
    * @param {{fetchImpl?: typeof fetch, gltfLoader?: GLTFLoader}} [deps]
    */
   constructor(deps = {}) {
-    this._fetch = deps.fetchImpl ?? (typeof fetch !== "undefined" ? fetch : null);
+    // See SpaceLoader.js's constructor comment: must bind to a receiver or
+    // calling `this._fetch(...)` throws "Illegal invocation" in browsers.
+    this._fetch =
+      deps.fetchImpl ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : null);
     this._gltfLoader = deps.gltfLoader ?? new GLTFLoader();
   }
 
