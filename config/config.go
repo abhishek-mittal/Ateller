@@ -55,6 +55,11 @@ type Config struct {
 
 	// FlushIntervalSec is the batch flush interval (seconds) for event-ingress.
 	FlushIntervalSec int
+
+	// LODWorkerCount is the number of concurrent goroutines in
+	// asset-service's LOD generation worker pool (default: 5), per
+	// asset-service.md.
+	LODWorkerCount int
 }
 
 // Load reads configuration from environment variables, applying sane
@@ -75,6 +80,7 @@ func Load(defaultPort string) *Config {
 		LogLevel:         getEnv("LOG_LEVEL", "info"),
 		WorkerPoolSize:   getEnvInt("WORKER_POOL_SIZE", 10),
 		FlushIntervalSec: getEnvInt("FLUSH_INTERVAL_SEC", 30),
+		LODWorkerCount:   getEnvInt("LOD_WORKER_COUNT", 5),
 	}
 }
 

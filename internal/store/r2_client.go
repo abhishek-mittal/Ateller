@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -86,6 +87,27 @@ func (r *R2Client) PutObject(ctx context.Context, key string, body []byte, conte
 		return fmt.Errorf("r2 put object %q: %w", key, err)
 	}
 	return nil
+}
+
+// GetObject downloads the object at the given key and returns its full
+// contents. Used by the LOD worker pool to fetch the original GLB from R2
+// before running gltf-transform on it.
+func (r *R2Client) GetObject(ctx context.Context, key string) ([]byte, error) {
+	out, err := r.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(r.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("r2 get object %q: %w", key, err)
+	}
+	defer out.Body.Close()
+
+	data, err := io.ReadAll(out.Body)
+	if err != nil {
+		return nil, fmt.Errorf("r2 read object body %q: %w", key, err)
+	}
+
+	return data, nil
 }
 
 // PresignGetObject returns a presigned GET URL for the given key, valid for
