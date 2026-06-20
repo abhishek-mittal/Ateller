@@ -30,6 +30,13 @@ type Config struct {
 	// R2SecretKey is the secret key for R2 (S3-compatible) credentials.
 	R2SecretKey string
 
+	// R2Endpoint is a dev-only override of the R2 base endpoint. When set,
+	// it is used instead of deriving "https://{R2AccountID}.r2.cloudflarestorage.com",
+	// which lets asset-service run against a local S3-compatible store
+	// (e.g. MinIO) in development. Not part of the original asset-service
+	// spec's env var list — leave unset in any real-R2 environment.
+	R2Endpoint string
+
 	// JWTSecret is the HS256 signing key used by brand-api.
 	JWTSecret string
 
@@ -61,6 +68,7 @@ func Load(defaultPort string) *Config {
 		R2AccountID:      getEnv("R2_ACCOUNT_ID", ""),
 		R2AccessKeyID:    getEnv("R2_ACCESS_KEY_ID", ""),
 		R2SecretKey:      getEnv("R2_SECRET_KEY", ""),
+		R2Endpoint:       getEnv("R2_ENDPOINT", ""),
 		JWTSecret:        getEnv("JWT_SECRET", ""),
 		SessionJWTSecret: getEnv("SESSION_JWT_SECRET", ""),
 		OTelExporterURL:  getEnv("OTEL_EXPORTER_URL", ""),
