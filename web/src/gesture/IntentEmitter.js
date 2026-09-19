@@ -17,6 +17,14 @@
 // DOM or MediaPipe dependency, so it is unit-testable with a fake clock.
 
 import { CONFIDENCE_THRESHOLDS } from "./GestureClassifier.js";
+import { devLogStore } from "../stores/devLogStore.js";
+
+// Helper to log only in dev mode
+function log(level, category, message, data) {
+  if (import.meta.env.VITE_DEV_MODE || import.meta.env.DEV) {
+    devLogStore.log(level, category, message, data);
+  }
+}
 
 const SELECT_HOLD_MS = 800;
 const DEEP_INSPECT_HOLD_MS = 1200;
@@ -54,6 +62,7 @@ export class IntentEmitter {
    * than feeding raw classifier frames through `feed()`.
    */
   emit(type, payload) {
+    log('gesture', 'gesture', `Intent emitted: ${type}`, { type, ...payload });
     this._listeners.get(type)?.forEach((handler) => handler(payload));
   }
 

@@ -42,6 +42,10 @@ import { PerformanceMonitor } from "./PerformanceMonitor.js";
 
 const PIXEL_RATIO_CAP = 2;
 
+const IS_DEV =
+  typeof import.meta !== "undefined" &&
+  (import.meta.env?.VITE_DEV_MODE === true || import.meta.env?.DEV === true);
+
 export class SceneManager {
   /**
    * @param {HTMLCanvasElement} canvasEl - WebGL canvas
@@ -184,6 +188,24 @@ export class SceneManager {
     const result = await this._spaceLoader.build(this._scene, config, {
       cameraController: this._cameraController,
     });
+
+    // Dev mode: when no real products loaded, populate the scene with
+    // placeholder geometry so pan/zoom/select are immediately visible.
+    // CameraController.setRaycastTargets is then re-pointed at the dev
+    // meshes so the pedestal accents become selectable like real products.
+    if (IS_DEV && result.products.length === 0) {
+      const { applyDevScene } = await import("./DevSceneBuilder.js");
+      const added = applyDevScene(this._scene);
+      if (added) {
+        const devTargets = [];
+        this._scene.traverse((obj) => {
+          if (obj.userData?.isDevPedestal || obj.userData?.isDevHero) {
+            devTargets.push(obj);
+          }
+        });
+        this._cameraController.setRaycastTargets(devTargets);
+      }
+    }
 
     this.start();
 

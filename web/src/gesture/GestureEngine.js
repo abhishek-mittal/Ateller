@@ -21,12 +21,20 @@
 // called — the engine starts in mouse-fallback mode only.
 
 import { useSessionStore } from "../stores/sessionStore.js";
+import { devLogStore } from "../stores/devLogStore.js";
 import { MediaPipeBridge } from "./MediaPipeBridge.js";
 import { classify } from "./GestureClassifier.js";
 import { GestureSmoother } from "./GestureSmoother.js";
 import { IntentEmitter } from "./IntentEmitter.js";
 
 const DEEP_INSPECT_MOUSE_HOLD_MS = 1200;
+
+// Helper to log only in dev mode
+function log(level, category, message, data) {
+  if (import.meta.env.VITE_DEV_MODE || import.meta.env.DEV) {
+    devLogStore.log(level, category, message, data);
+  }
+}
 
 export class GestureEngine {
   /**
@@ -89,9 +97,11 @@ export class GestureEngine {
   }
 
   async _startGestureMode() {
+    log('info', 'engine', 'Starting gesture mode...');
     this._bridge = this._bridge ?? new MediaPipeBridge();
 
-    this._bridge.onPermissionDenied(() => {
+    this._bridge.onPermissionDenied((err) => {
+      log('warn', 'engine', 'Camera permission denied, falling back to mouse', { error: err.message });
       this._sessionStore.getState().setGesturesActive?.(false);
       this._mode = "none";
       this._startMouseMode();
@@ -100,6 +110,7 @@ export class GestureEngine {
     this._bridge.onFrame((hands) => this._handleFrame(hands));
 
     await this._bridge.start();
+    log('info', 'engine', 'Gesture mode started successfully');
 
     this._mode = "gesture";
     this._sessionStore.getState().setGesturesActive?.(true);
@@ -111,6 +122,15 @@ export class GestureEngine {
       previousWrist: this._previousWrist,
       previousHandDistance: this._previousHandDistance,
     });
+
+    // Log gesture detection
+    if (classified.intent && classified.intent !== "idle") {
+      log('gesture', 'gesture', `Detected: ${classified.intent}`, {
+        confidence: classified.confidence,
+        handsDetected: hands.length,
+        data: classified.data
+      });
+    }
 
     // Update previous-frame state for next velocity/delta calculation.
     if (hands.length >= 2) {
@@ -162,6 +182,7 @@ export class GestureEngine {
   _startMouseMode() {
     if (this._mode === "mouse") return;
     this._mode = "mouse";
+    log('info', 'engine', 'Mouse fallback mode active');
 
     if (!this._target) return; // no DOM (e.g. SSR/test) — nothing to bind
 

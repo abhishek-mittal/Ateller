@@ -4,6 +4,9 @@
 *.test
 *.out
 
+# .bin/dev runtime state (pid files, logs)
+.bin/.run/
+
 # Node / web
 web/node_modules/
 web/dist/

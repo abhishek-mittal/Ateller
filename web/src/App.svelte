@@ -50,6 +50,16 @@
   import CursorIndicator from "./components/CursorIndicator.svelte";
   import ProductCard from "./components/ProductCard.svelte";
 
+  // Dev mode overlays - only imported in development
+  const isDevMode = import.meta.env.VITE_DEV_MODE === true || import.meta.env.DEV === true;
+  let DevCameraOverlay = null;
+  let DevLogsOverlay = null;
+
+  if (isDevMode) {
+    import("./components/DevCameraOverlay.svelte").then(m => DevCameraOverlay = m.default);
+    import("./components/DevLogsOverlay.svelte").then(m => DevLogsOverlay = m.default);
+  }
+
   const FIXTURE_BRAND_ID = "11111111-1111-1111-1111-111111111111";
 
   const { setSessionToken, setSpaceId, setBrandId } = useSessionStore.getState();
@@ -162,6 +172,14 @@
     />
     {#if gesturesActive}
       <CursorIndicator {gestureEngine} />
+    {/if}
+
+    <!-- Dev mode overlays -->
+    {#if isDevMode && DevCameraOverlay && gestureEngine?._bridge}
+      <svelte:component this={DevCameraOverlay} mediaPipeBridge={gestureEngine._bridge} />
+    {/if}
+    {#if isDevMode && DevLogsOverlay}
+      <svelte:component this={DevLogsOverlay} />
     {/if}
   {/if}
 </main>
